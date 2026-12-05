@@ -14,7 +14,7 @@ import requests
 st.set_page_config(page_title='My Birding Life', page_icon='🦜', layout='wide')
 st.markdown('''<style>.stApp{background:#f2f6f1} h1,h2,h3{color:#123f32} [data-testid="stMetric"]{background:white;border:1px solid #dce8dd;border-radius:15px;padding:16px} .birdcard{background:white;border:1px solid #dce8dd;border-radius:16px;padding:12px;margin-bottom:10px} .birdname{font-weight:700;color:#123f32;font-size:1.05rem} .birdmeta{color:#687a70;font-size:.86rem} </style>''', unsafe_allow_html=True)
 st.title('🦜 My Birding Life')
-st.caption('Jouw eBird-waarnemingen, van eerste vogel tot nieuwste lifer')
+st.caption('Jouw eBird-waarnemingen, van eerste vogel tot nieuwste lifer · v2.1')
 
 # Alleen zuivere binomiale wetenschappelijke namen tellen als soort. De app
 # toont geen taxa van het type sp., slash-combinaties, groepen of ondersoorten.
@@ -37,23 +37,37 @@ def load_data(raw, filename):
     df['Date']=pd.to_datetime(df['Date'],errors='coerce')
     df=df.dropna(subset=['Date','Scientific Name']).copy()
     df['Scientific Name']=df['Scientific Name'].astype(str).str.strip()
-    df['Country']=df['State/Province'].fillna('').astype(str).str.split('-').str[0].str.upper()
+    df['Country']=df['State/Province'].fillna('').astype(str).str.split('-').str[0].str.strip().str.upper().replace('', 'ZZ')
     df['Year']=df['Date'].dt.year
     df['Species valid']=[is_species(s,c) for s,c in zip(df['Scientific Name'],df['Common Name'])]
     return df
 
+def normalize_country(code):
+    if pd.isna(code): return 'ZZ'
+    return str(code).strip().upper() or 'ZZ'
+
+def lookup_country(code):
+    if not re.fullmatch(r'[A-Z]{2}', code): return None
+    try:
+        return pycountry.countries.get(alpha_2=code)
+    except (LookupError, TypeError, ValueError):
+        return None
+
 @st.cache_data
 def country_name(code):
+    code=normalize_country(code)
+    if code == 'ZZ': return 'Onbekend land' 
     special={'XK':'Kosovo','CW':'Curaçao','BQ':'Caribisch Nederland','UK':'Verenigd Koninkrijk'}
     if code in special:return special[code]
-    obj=pycountry.countries.get(alpha_2=code)
+    obj=lookup_country(code)
     return obj.name if obj else code
 
 @st.cache_data
 def iso3(code):
+    code=normalize_country(code)
     special={'UK':'GBR','XK':'XKX'}
     if code in special:return special[code]
-    obj=pycountry.countries.get(alpha_2=code)
+    obj=lookup_country(code)
     return obj.alpha_3 if obj else None
 
 # Centraal-Amerika omvat hier Mexico t/m Panama plus Caribische eilanden.
@@ -62,6 +76,8 @@ SOUTH={'CO','VE','GY','SR','GF','EC','PE','BO','BR','PY','UY','AR','CL','FK'}
 NORTH={'CA','US','GL','PM'}
 @st.cache_data
 def region(code):
+    code=normalize_country(code)
+    if code == 'ZZ' or (lookup_country(code) is None and code not in {'UK','XK'}): return 'Overig'
     if code in CENTRAL:return 'Midden-Amerika & Cariben'
     if code in SOUTH:return 'Zuid-Amerika'
     if code in NORTH:return 'Noord-Amerika'
@@ -165,6 +181,7 @@ def reconcile_history(raw_data, official_data):
     return source, absent
 
 df, unresolved = reconcile_history(raw, official_life)
+df['Country'] = df['Country'].map(normalize_country)
 if df.empty:st.error('Geen telbare soorten gevonden.');st.stop()
 first=df.sort_values('Date').drop_duplicates('Scientific Name').copy()
 first['First year']=first.Date.dt.year
@@ -183,7 +200,7 @@ if chosen:filtered_first=filtered_first[filtered_first.Country.isin(chosen)]
 m1,m2,m3,m4=st.columns(4)
 m1.metric('Volledige soorten ooit',f'{(len(official_life) if official_life is not None else df["Scientific Name"].nunique()):,}'.replace(',','.'))
 m2.metric('Waarnemingsregels (soorten)',f'{len(df):,}'.replace(',','.'))
-m3.metric('Landen / gebieden',df.Country.nunique())
+m3.metric('Landen / gebieden',df.loc[df.Country != 'ZZ', 'Country'].nunique())
 m4.metric(f'Nieuwe soorten {max_year}',int((first['First year']==max_year).sum()))
 
 byfirst=first.groupby('First year')['Scientific Name'].nunique().reindex(range(min_year,max_year+1),fill_value=0)
