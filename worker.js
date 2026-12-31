@@ -85,7 +85,7 @@ function processData(text,filename,tax){
  for(let y=min;y<=max;y++){total+=totals.get(y)||0;years.push([y,total]);}
  const groups=new Map();let matched=0;
  for(const t of species.values()){const g=t.o.toLowerCase()==='passeriformes'?t.f:t.o;if(!groups.has(g))groups.set(g,{name:g,total:0,seen:0});let st=groups.get(g);st.total++;if(seen.has(t.s)){st.seen++;matched++;}}
- countryList=[...countries].sort((a,b)=>name(a).localeCompare(name(b),'nl')).map(c=>[c,name(c)]);
+ countryList=[...countries].sort((a,b)=>name(a).localeCompare(name(b),'nl')).map(c=>[c,name(c),regMap.get(c)||'Overig']);
  rows=next;first=firsts;sourceName=filename;taxByName=nm;taxByCode=code;taxSpecies=species;
  overall={source:filename,raw:valid,latest,count:next.length,species:seen.size,countries:[...countries].filter(c=>c!=='ZZ').length,min,max,newest:totals.get(max)||0,growth:years,countryList,unknown:[...unknown].map(([s,c])=>({s,c})),taxonomy:[...groups.values()],reference:species.size,matched,unmatched:seen.size-matched};
  return overall;

@@ -2,8 +2,8 @@
 const $=id=>document.getElementById(id),nf=n=>Number(n).toLocaleString('nl-NL'),date=s=>s?s.split('-').reverse().join('-'):'–';
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const svg=(tag,attrs={})=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;};
-const worker=new Worker('worker.js?v=6.1');let info,selection,resultId=0,detailId=0,detailRows=[],page=0,world=[],pendingFile=null,loading=false,galleryKey='',mapA,mapB;
-const selectedCountries=new Set(),draftCountries=new Set();let timer,loadOrigin='default',rememberPending=false,regionsMap=[],lastFitKey='';
+const worker=new Worker('worker.js?v=6.3');let info,selection,resultId=0,detailId=0,detailRows=[],page=0,world=[],pendingFile=null,loading=false,galleryKey='',mapA,mapB;
+const selectedCountries=new Set(),draftCountries=new Set(),expandedRegions=new Set();let countryGroups=[],draftChecks=[];let timer,loadOrigin='default',rememberPending=false,regionsMap=[],lastFitKey='';
 function status(msg='',error=false){$('status').textContent=msg;$('status').classList.toggle('error',error);}
 function load(file,origin='upload'){if(loading)return;loading=true;loadOrigin=file?origin:'default';rememberPending=$('remember').checked;$('upload').disabled=true;$('resetData').disabled=true;$('clearData').disabled=true;pendingFile=file||null;status(file?'Bestand verwerken: '+file.name:'Standaardbestand zoeken…');if(file){file.arrayBuffer().then(buffer=>worker.postMessage({type:'load',name:file.name,buffer},[buffer])).catch(e=>{finishLoad();status(e.message,true);});}else worker.postMessage({type:'load',name:'ebird.zip'});}
 function finishLoad(){loading=false;for(const id of ['upload','resetData','clearData'])$(id).disabled=false;pendingFile=null;}
@@ -28,19 +28,71 @@ worker.onmessage=async({data:m})=>{
 worker.onerror=e=>{finishLoad();status('De verwerking is onverwacht gestopt. Vernieuw de pagina en probeer opnieuw.',true);};
 function options(node,values){node.replaceChildren(...values.map(([v,label])=>{const o=el('option','',label);o.value=v;return o;}));}
 function initialize(){
- $('dashboard').hidden=false;$('filters').hidden=false;selectedCountries.clear();draftCountries.clear();galleryKey='';lastFitKey='';
+ $('dashboard').hidden=false;$('filters').hidden=false;selectedCountries.clear();draftCountries.clear();expandedRegions.clear();countryGroups=groupCountries(info.countryList);galleryKey='';lastFitKey='';
 
  const yr=[];for(let y=info.min;y<=info.max;y++)yr.push([y,y]);options($('from'),yr);options($('to'),yr);$('from').value=info.min;$('to').value=info.max;$('countrySearch').value='';renderCountries();
  options($('countryDetail'),info.countryList);
  $('audit').replaceChildren(el('p','',nf(info.raw)+' geldige invoerregels; '+nf(info.count)+' regels op soortniveau; '+nf(info.species)+' soorten.'),el('p','',nf(info.unknown.length)+' soorten buiten de referentietaxonomie (voorlopig meegeteld).'),table(['Engelse naam','Wetenschappelijke naam'],info.unknown.map(r=>[r.c,r.s])),el('p','fine','De oude Life List is bewaard maar wordt niet gebruikt voor de berekeningen. Hybriden, onzekere combinaties en niet-telbare taxa zijn uitgesloten; erkende ondersoorten worden gekoppeld.'));
  requestSelection();
 }
-function updateCountrySummary(){const list=info.countryList.filter(([c])=>selectedCountries.has(c)).map(x=>x[1]);$('countrySummary').textContent=list.length===1?list[0]:list.length?list.length+' landen':'Alle landen';}
-function renderCountries(){if(!info)return;const q=$('countrySearch').value.toLowerCase();$('countryChecks').replaceChildren(...info.countryList.filter(([c,n])=>n.toLowerCase().includes(q)||c.toLowerCase().includes(q)).map(([c,n])=>{const l=el('label');const i=el('input');i.type='checkbox';i.checked=draftCountries.has(c);i.onchange=()=>{i.checked?draftCountries.add(c):draftCountries.delete(c);};l.append(i,document.createTextNode(n));return l;}));updateCountrySummary();}
-$('countryDetails').ontoggle=()=>{if($('countryDetails').open){draftCountries.clear();selectedCountries.forEach(c=>draftCountries.add(c));$('countrySearch').value='';renderCountries();const pop=$('countryDetails').querySelector('.country-pop');pop.style.left='0px';const rect=pop.getBoundingClientRect();if(rect.right>window.innerWidth-10)pop.style.left=(window.innerWidth-10-rect.right)+'px';}};
+const regionOrder=['Europa','Afrika','Azië','Noord-Amerika','Midden-Amerika & Cariben','Zuid-Amerika','Oceanië','Overig'];
+function groupCountries(list){
+ const groups=new Map();
+ for(const [code,name,region='Overig'] of list){if(!groups.has(region))groups.set(region,[]);groups.get(region).push([code,name]);}
+ return [...groups].sort(([a],[b])=>(regionOrder.indexOf(a)<0?99:regionOrder.indexOf(a))-(regionOrder.indexOf(b)<0?99:regionOrder.indexOf(b)));
+}
+function geographicSummary(choice,compact=false){
+ if(!choice.size||choice.size===info.countryList.length)return 'Alle landen';
+ const parts=[];
+ for(const [region,members] of countryGroups){
+  const checked=members.filter(([code])=>choice.has(code));
+  if(!checked.length)continue;
+  if(checked.length===members.length&&members.length>1)parts.push(region);
+  else if(checked.length<=2)parts.push(...checked.map(([,name])=>name));
+  else parts.push(region+' ('+checked.length+'/'+members.length+')');
+ }
+ if(compact&&parts.length>2)return choice.size+' landen · '+countryGroups.filter(([,countries])=>countries.some(([code])=>choice.has(code))).length+' regio’s';
+ return parts.join(', ');
+}
+function updateCountrySummary(){$('countrySummary').textContent=geographicSummary(selectedCountries,true);}
+function syncDraft(){
+ for(const {input,members} of draftChecks){const n=members.filter(code=>draftCountries.has(code)).length;input.checked=n===members.length;input.indeterminate=n>0&&n<members.length;}
+ $('draftCount').textContent=draftCountries.size===0?'Geen specifieke keuze · alle landen':draftCountries.size===info.countryList.length?'Alle landen geselecteerd':nf(draftCountries.size)+' van '+nf(info.countryList.length)+' landen geselecteerd';
+}
+function renderCountries(){
+ if(!info)return;
+ const q=$('countrySearch').value.trim().toLocaleLowerCase('nl'),container=$('countryChecks'),scroll=container.scrollTop;
+ draftChecks=[];const groups=[];
+ for(const [region,members] of countryGroups){
+  const regionMatches=region.toLocaleLowerCase('nl').includes(q),visible=regionMatches?members:members.filter(([code,name])=>[code,name].some(v=>v.toLocaleLowerCase('nl').includes(q)));
+  if(!visible.length)continue;
+  const section=el('div','geo-group'),head=el('div','geo-group-head'),label=el('label','geo-group-label'),input=el('input');input.type='checkbox';input.dataset.region=region;input.setAttribute('aria-label',region);const codes=members.map(([code])=>code);
+  draftChecks.push({input,members:codes});
+  input.onchange=()=>{for(const code of codes)input.checked?draftCountries.add(code):draftCountries.delete(code);syncDraft();};
+  const text=el('span','geo-region-name',region),count=el('small','geo-region-count',nf(members.length));label.append(input,text,count);
+  const expanded=!!q||expandedRegions.has(region),toggle=el('button','geo-expand',expanded?'▾':'▸');toggle.type='button';toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',(expanded?'Verberg landen van ':'Toon landen van ')+region);
+  toggle.disabled=!!q;toggle.onclick=()=>{expandedRegions.has(region)?expandedRegions.delete(region):expandedRegions.add(region);renderCountries();};
+  head.append(label,toggle);section.append(head);
+  if(expanded){
+   const list=el('div','geo-children');
+   for(const [code,name] of visible){const child=el('label','geo-country'),check=el('input');check.type='checkbox';check.dataset.country=code;check.setAttribute('aria-label',name);draftChecks.push({input:check,members:[code]});check.onchange=()=>{check.checked?draftCountries.add(code):draftCountries.delete(code);syncDraft();};child.append(check,el('span','',name));list.append(child);}
+   section.append(list);
+  }
+  groups.push(section);
+ }
+ container.replaceChildren(...(groups.length?groups:[el('p','muted geo-empty','Geen landen of regio’s gevonden.')]));
+ if(!q)container.scrollTop=scroll||0;else container.scrollTop=0;
+ syncDraft();updateCountrySummary();
+}
+$('countryDetails').ontoggle=()=>{if($('countryDetails').open){
+ draftCountries.clear();selectedCountries.forEach(c=>draftCountries.add(c));expandedRegions.clear();
+ for(const [region,members] of countryGroups){const n=members.filter(([code])=>draftCountries.has(code)).length;if(n>0&&n<members.length)expandedRegions.add(region);}
+ $('countrySearch').value='';$('countryChecks').scrollTop=0;renderCountries();
+ const pop=$('countryDetails').querySelector('.country-pop');pop.style.left='0px';const rect=pop.getBoundingClientRect();if(rect.right>window.innerWidth-10)pop.style.left=(window.innerWidth-10-rect.right)+'px';
+}};
 $('countrySearch').oninput=renderCountries;
-$('allCountries').onclick=()=>{draftCountries.clear();renderCountries();};
-$('applyCountries').onclick=()=>{selectedCountries.clear();draftCountries.forEach(c=>selectedCountries.add(c));updateCountrySummary();$('countryDetails').open=false;if(selectedCountries.size===1&&+$('resolution').value>=1)$('resolution').value='.25';requestSelection();};
+$('allCountries').onclick=()=>{draftCountries.clear();syncDraft();};
+$('applyCountries').onclick=()=>{selectedCountries.clear();if(draftCountries.size<info.countryList.length)draftCountries.forEach(c=>selectedCountries.add(c));updateCountrySummary();$('countryDetails').open=false;if(selectedCountries.size===1&&+$('resolution').value>=1)$('resolution').value='.25';requestSelection();};
 $('from').onchange=()=>{if(+$('from').value>+$('to').value)$('to').value=$('from').value;requestSelection();};
 $('to').onchange=()=>{if(+$('to').value<+$('from').value)$('from').value=$('to').value;requestSelection();};
 $('resetFilter').onclick=()=>{if(!info)return;selectedCountries.clear();draftCountries.clear();$('countryDetails').open=false;$('countrySearch').value='';renderCountries();$('from').value=info.min;$('to').value=info.max;$('resolution').value='1';requestSelection();};
@@ -58,7 +110,7 @@ function renderTax(){$('taxNote').textContent=nf(info.reference)+' soorten in de
 function renderDetail(){const per=50,start=page*per;$('detailTable').replaceChildren(table(['Engelse naam','Wetenschappelijke naam','Eerste in selectie','Eerste in land ooit','Locatie'],detailRows.slice(start,start+per).map(r=>[r.c,r.s,date(r.d),date(r.firstCountry),r.l])));
  const prev=el('button','','‹ Vorige'),next=el('button','','Volgende ›');prev.disabled=page===0;next.disabled=start+per>=detailRows.length;prev.onclick=()=>{page--;renderDetail();};next.onclick=()=>{page++;renderDetail();};$('detailPager').replaceChildren(prev,el('span','muted',detailRows.length?nf(start+1)+'–'+nf(Math.min(start+per,detailRows.length))+' van '+nf(detailRows.length):'Geen soorten'),next);}
 function renderSelection(){let s=selection,from=+$('from').value,to=+$('to').value,regional=$('liferMode').value==='regional'&&selectedCountries.size>0;
- const scope=selectedCountries.size?info.countryList.filter(([c])=>selectedCountries.has(c)).map(x=>x[1]).join(', '):'Alle landen';
+ const scope=geographicSummary(selectedCountries)+(selectedCountries.size>2?' · '+selectedCountries.size+' landen':'');
  const kind=regional?'Regionale':'Wereldwijde';
  $('selected').textContent=scope+' · '+from+(from===to?'':'–'+to)+' · '+nf(s.selected)+' soortregels';
  $('filterExplanation').textContent='Alle overzichten volgen deze selectie. '+(regional?'Regionale lifers: eerste waarneming ooit binnen de gekozen landen samen.':'Wereldwijde lifers: eerste waarneming ooit, ook buiten de gekozen landen.')+' Alleen eerste waarnemingen binnen de gekozen periode tellen als lifer.';
