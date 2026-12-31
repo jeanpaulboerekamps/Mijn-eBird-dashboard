@@ -91,18 +91,34 @@ function processData(text,filename,tax){
  return overall;
 }
 function add(m,k,s){if(!m.has(k))m.set(k,new Set());m.get(k).add(s);}
-function select({from,to,countries,resolution,search,limit}){
- const choices=new Set(countries),included=r=>r.y>=from&&r.y<=to&&(!choices.size||choices.has(r.country));
- const annual=new Map(),newYear=new Map(),country=new Map(),region=new Map(),heat=new Map(),locations=new Map();let selected=0;
- for(const r of rows){if(!included(r))continue;selected++;add(annual,r.y,r.s);add(country,r.country,r.s);add(region,regMap.get(r.country)||'Overig',r.s);
- if(r.lat!==null&&r.lon!==null&&Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180){if(!locations.has(r.country))locations.set(r.country,[r.lon,r.lat]);let x=Math.min(360/resolution-1,Math.floor((r.lon+180)/resolution)),y=Math.min(180/resolution-1,Math.floor((r.lat+90)/resolution));add(heat,x+','+y,r.s);}}
- const lifers=[];for(const r of first){if(!included(r))continue;newYear.set(r.y,(newYear.get(r.y)||0)+1);if(!search||[r.s,r.c,r.l].some(v=>v.toLowerCase().includes(search.toLowerCase())))lifers.push(r);}
- const years=[];for(let y=from;y<=to;y++)years.push([y,newYear.get(y)||0,annual.get(y)?.size||0]);
- return {selected,years,country:[...country].map(([c,s])=>[c,name(c),s.size,locations.get(c)||null]).sort((a,b)=>b[2]-a[2]),region:[...region].map(([k,s])=>[k,s.size]).sort((a,b)=>b[1]-a[1]),heat:[...heat].map(([k,s])=>{let [x,y]=k.split(',').map(Number);return [-180+(x+.5)*resolution,-90+(y+.5)*resolution,s.size];}),lifers:lifers.slice().reverse().slice(0,limit),liferCount:lifers.length};
+function select({from,to,countries=[],resolution=1,search='',limit=24,liferMode='regional'}){
+ const choices=new Set(countries),inRegion=r=>!choices.size||choices.has(r.country),included=r=>r.y>=from&&r.y<=to&&inRegion(r);
+ const annual=new Map(),newYear=new Map(),country=new Map(),region=new Map(),heat=new Map(),locations=new Map(),seen=new Set(),firstRegion=new Map(),growthYear=new Map();
+ let selected=0,latest='';
+ for(const r of rows){
+  if(inRegion(r)&&!firstRegion.has(r.s))firstRegion.set(r.s,r);
+  if(!included(r))continue;
+  selected++;latest=r.d;
+  if(!seen.has(r.s)){seen.add(r.s);growthYear.set(r.y,(growthYear.get(r.y)||0)+1);}
+  add(annual,r.y,r.s);add(country,r.country,r.s);add(region,regMap.get(r.country)||'Overig',r.s);
+  if(r.lat!==null&&r.lon!==null&&Number.isFinite(r.lat)&&Number.isFinite(r.lon)&&Math.abs(r.lat)<=90&&Math.abs(r.lon)<=180){
+   if(!locations.has(r.country))locations.set(r.country,[r.lon,r.lat]);
+   let x=Math.min(Math.ceil(360/resolution)-1,Math.floor((r.lon+180)/resolution)),y=Math.min(Math.ceil(180/resolution)-1,Math.floor((r.lat+90)/resolution)),k=x+','+y;
+   if(!heat.has(k))heat.set(k,{species:new Set(),count:0});
+   const cell=heat.get(k);cell.species.add(r.s);cell.count++;
+  }
+ }
+ const lifers=[],firsts=liferMode==='global'?first:firstRegion.values();
+ for(const r of firsts){if(!included(r))continue;newYear.set(r.y,(newYear.get(r.y)||0)+1);if(!search||[r.s,r.c,r.l].some(v=>v.toLowerCase().includes(search.toLowerCase())))lifers.push(r);}
+ const years=[],growth=[];let total=0;
+ for(let y=from;y<=to;y++){years.push([y,newYear.get(y)||0,annual.get(y)?.size||0]);total+=growthYear.get(y)||0;growth.push([y,total]);}
+ const groups=overall.taxonomy.map(g=>({...g,seen:0})),byGroup=new Map(groups.map(g=>[g.name,g]));let matched=0;
+ for(const s of seen){const t=taxSpecies.get(s);if(t){const g=byGroup.get(t.o.toLowerCase()==='passeriformes'?t.f:t.o);if(g){g.seen++;matched++;}}}
+ return {resolution,selected,species:seen.size,countryCount:[...country.keys()].filter(c=>c!=='ZZ').length,latest,newest:newYear.get(to)||0,growth,taxonomy:groups,matched,unmatched:seen.size-matched,years,country:[...country].map(([c,s])=>[c,name(c),s.size,locations.get(c)||null]).sort((a,b)=>b[2]-a[2]),region:[...region].map(([k,s])=>[k,s.size]).sort((a,b)=>b[1]-a[1]),heat:[...heat].map(([k,c])=>{let [x,y]=k.split(',').map(Number);return [-180+(x+.5)*resolution,-90+(y+.5)*resolution,c.species.size,c.count];}),lifers:lifers.slice().reverse().slice(0,limit),liferCount:lifers.length};
 }
 self.onmessage=async({data:m})=>{try{
  if(m.type==='load'){self.postMessage({type:'progress',message:'Taxonomie verwerken…'});const tax=taxByName?[taxByName,taxByCode,taxSpecies]:readTax(await (await fetch('data/taxonomy.csv')).text());self.postMessage({type:'progress',message:'eBird-waarnemingen uitpakken en koppelen…'});let buffer=m.buffer;if(!buffer){let r=await fetch('data/ebird.zip');if(!r.ok)throw Error('Geen standaardexport aanwezig. Kies een eigen eBird ZIP of CSV.');buffer=await r.arrayBuffer();}
  const txt=/\.zip$/i.test(m.name)?await unzip(buffer):decoder.decode(buffer);const info=processData(txt,m.name,tax);self.postMessage({type:'ready',info});}
  else if(m.type==='select'){self.postMessage({type:'selection',id:m.id,result:select(m)});}
- else if(m.type==='detail'){const seen=new Set(),out=[];for(const r of rows){if(r.country===m.country&&!seen.has(r.s)){seen.add(r.s);out.push(r);}}self.postMessage({type:'detail',id:m.id,rows:out});}
+ else if(m.type==='detail'){const seen=new Set(),historic=new Map(),out=[];for(const r of rows){if(r.country!==m.country)continue;if(!historic.has(r.s))historic.set(r.s,r.d);if(r.y>=(m.from??-Infinity)&&r.y<=(m.to??Infinity)&&!seen.has(r.s)){seen.add(r.s);out.push({...r,firstCountry:historic.get(r.s)});}}self.postMessage({type:'detail',id:m.id,rows:out});}
  }catch(e){self.postMessage({type:'error',message:e.message,operation:m.type,id:m.id});}};
