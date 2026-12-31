@@ -1,12 +1,6 @@
-# My Birding Life – versie 5
+# My Birding Life v6.0
+Statische webapp: plaats index.html, app.js, worker.js, style.css, data/ en vendor/ in de hoofdmap van GitHub Pages. Er is geen Python of Streamlit nodig. Kies op de webpagina een eigen eBird-export (ZIP of CSV). Deze wordt lokaal in je browser verwerkt en kan op hetzelfde apparaat bewaard worden.
 
-- Heatmap direct boven de lifers, kleuren van lichtoranje tot donkerrood.
-- Automatische koppeling aan de officiële eBird/Clements Checklist v2025 (Cornell).
-- Cirkelkaart: vogelordes en Passeriformes-families, met wereldtotaal, gezien en percentage.
+Publiceer geen persoonlijke eBird-export of Life List in je repository. De app kan voor strikt lokaal gebruik een optioneel bestand data/ebird.zip automatisch laden, maar dit hoort niet in openbare Pages-hosting.
 
-## GitHub update
-Vervang `app.py` en `extra_sections.py` in je repository. `requirements.txt` en `data/ebird.zip` kunnen blijven staan.
-
-De app downloadt de Clements CSV bij de eerste start (internet vereist). Als Cornell tijdelijk niet bereikbaar is, kun je de officiële CSV downloaden van https://www.birds.cornell.edu/clementschecklist/introduction/updateindex/october-2025/2025-citation-checklist-downloads/ en opslaan als `data/taxonomy.csv`.
-
-**Taxonomische kanttekening:** historische waarnemingsnamen worden exact gekoppeld aan de huidige checklist; oude synoniemen/splits kunnen daardoor als niet-gekoppeld worden gerapporteerd. De app toont het aantal niet-gekoppelde namen.
+Taxonomie: de meegeleverde eBird/Clements v2025 CSV (Cornell). Wereldkaart: vereenvoudigde kaartvlakken uit QGIS's world_map.gpkg; bronvermelding in data/MAP-BRON.txt.
