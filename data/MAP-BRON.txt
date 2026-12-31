@@ -4,3 +4,6 @@ https://github.com/qgis/QGIS
 The polygons were simplified (topology-preserving tolerance 0.13 degrees) and converted to local SVG paths with longitude +180, latitude 90-latitude.
 QGIS distribution license: GPL-2.0-or-later; license text included as GPL-2.txt.
 Map shapes are indicative, not a legal statement of borders.
+
+v6.1 additions: world-detail.json (countries, topology-preserving simplification 0.025 degrees), regions-map.json (states_provinces, 0.045 degrees). Derived from the same QGIS GeoPackage. Natural Earth 1:10m cultural vectors v4.1.0, processed by QGIS: https://www.naturalearthdata.com/downloads/10m-cultural-vectors/
+Local geometry includes label anchors (point on surface of largest polygon) and main polygon bounding boxes. See Tests/mapgen.py for conversion.
