@@ -1,0 +1,6 @@
+World map
+Source: QGIS project, resources/data/world_map.gpkg, countries layer; from local QGIS distribution.
+https://github.com/qgis/QGIS
+The polygons were simplified (topology-preserving tolerance 0.13 degrees) and converted to local SVG paths with longitude +180, latitude 90-latitude.
+QGIS distribution license: GPL-2.0-or-later; license text included as GPL-2.txt.
+Map shapes are indicative, not a legal statement of borders.
