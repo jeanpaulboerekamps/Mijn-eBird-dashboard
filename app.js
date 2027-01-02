@@ -2,25 +2,83 @@
 const $=id=>document.getElementById(id),nf=n=>Number(n).toLocaleString('nl-NL'),date=s=>s?s.split('-').reverse().join('-'):'–';
 const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const svg=(tag,attrs={})=>{const e=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;};
-const worker=new Worker('worker.js?v=6.3');let info,selection,resultId=0,detailId=0,detailRows=[],page=0,world=[],pendingFile=null,loading=false,galleryKey='',mapA,mapB;
-const selectedCountries=new Set(),draftCountries=new Set(),expandedRegions=new Set();let countryGroups=[],draftChecks=[];let timer,loadOrigin='default',rememberPending=false,regionsMap=[],lastFitKey='';
+const worker=new Worker('worker.js?v=6.4');let info,selection,resultId=0,detailId=0,detailRows=[],page=0,world=[],pendingFile=null,loading=false,galleryKey='',mapA,mapB;
+const selectedCountries=new Set(),draftCountries=new Set(),expandedRegions=new Set();let countryGroups=[],draftChecks=[];let timer,loadOrigin='stored',needsMigration=false,regionsMap=[],lastFitKey='';
 function status(msg='',error=false){$('status').textContent=msg;$('status').classList.toggle('error',error);}
-function load(file,origin='upload'){if(loading)return;loading=true;loadOrigin=file?origin:'default';rememberPending=$('remember').checked;$('upload').disabled=true;$('resetData').disabled=true;$('clearData').disabled=true;pendingFile=file||null;status(file?'Bestand verwerken: '+file.name:'Standaardbestand zoeken…');if(file){file.arrayBuffer().then(buffer=>worker.postMessage({type:'load',name:file.name,buffer},[buffer])).catch(e=>{finishLoad();status(e.message,true);});}else worker.postMessage({type:'load',name:'ebird.zip'});}
-function finishLoad(){loading=false;for(const id of ['upload','resetData','clearData'])$(id).disabled=false;pendingFile=null;}
-function db(){return new Promise((resolve,reject)=>{const r=indexedDB.open('my-birding-life',1);r.onupgradeneeded=()=>r.result.createObjectStore('exports');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
-async function storage(method,value){const d=await db();return new Promise((resolve,reject)=>{const tr=d.transaction('exports',method==='get'?'readonly':'readwrite'),s=tr.objectStore('exports');const req=method==='get'?s.get('latest'):method==='put'?s.put(value,'latest'):s.delete('latest');tr.oncomplete=()=>{d.close();resolve(req.result);};tr.onerror=tr.onabort=()=>{d.close();reject(tr.error);};});}
-async function boot(){try{const file=await storage('get');if(file){load(file,'stored');return;}}catch(e){}load();}
-$('upload').onchange=e=>{const f=e.target.files[0];if(f)load(f);e.target.value='';};
-$('resetData').onclick=()=>{if(!loading)load();};
-$('clearData').onclick=async()=>{if(loading)return;if(!confirm('De lokaal opgeslagen export wissen? Het actieve dashboard blijft zichtbaar totdat je de pagina herlaadt.'))return;try{await storage('delete');if(info)$('saveState').textContent='Niet lokaal bewaard';status('Lokale reserve gewist. De actieve export blijft zichtbaar tot herladen.');}catch(e){status('Lokale reserve kon niet worden gewist.',true);}};
+// Save plain bytes and the filename, not a browser File object. Safari may
+// restore a File as a nameless Blob, or remove website storage altogether.
+function isBuffer(value){return Object.prototype.toString.call(value)==='[object ArrayBuffer]'&&value.byteLength>0;}
+async function normalizeExport(value){
+ if(!value)throw Error('Geen opgeslagen export.');
+ const bytes=isBuffer(value.bytes)?value.bytes:typeof value.arrayBuffer==='function'?await value.arrayBuffer():null;
+ if(!isBuffer(bytes))throw Error('De opgeslagen export is onleesbaar.');
+ const sig=new Uint8Array(bytes,0,Math.min(4,bytes.byteLength));
+ const zip=sig.length>=4&&sig[0]===80&&sig[1]===75;
+ const name=typeof value.name==='string'&&/\.(zip|csv)$/i.test(value.name)?value.name:zip?'eBird-export.zip':'eBird-export.csv';
+ return {format:2,name,bytes,savedAt:value.savedAt||Date.now()};
+}
+function setBusy(value){loading=value;for(const id of ['upload','clearData'])$(id).disabled=value;}
+function finishLoad(){pendingFile=null;setBusy(false);}
+function showNoExport(msg,error=false){$('fileState').textContent='Geen actief bestand';$('source').textContent='Kies je meest recente eBird ZIP- of CSV-export.';$('fileMeta').hidden=true;$('filters').hidden=true;$('dashboard').hidden=true;status(msg,error);}
+async function load(file,origin='upload'){
+ if(loading)return;setBusy(true);loadOrigin=origin;needsMigration=origin==='stored'&&(file.format!==2||!isBuffer(file.bytes));pendingFile=null;
+ status(origin==='stored'?'Lokaal opgeslagen export herstellen…':'Nieuwe export verwerken…');
+ try{
+  pendingFile=await normalizeExport(file);
+  // Transfer a copy; the original buffer remains available for local storage.
+  const buffer=pendingFile.bytes.slice(0);
+  worker.postMessage({type:'load',name:pendingFile.name,buffer},[buffer]);
+ }catch(e){finishLoad();if(!info)showNoExport('Export kon niet worden geopend. Kies je meest recente export. '+e.message,true);else status('Nieuw bestand niet geladen; vorige export blijft actief. '+e.message,true);}
+}
+function db(){return new Promise((resolve,reject)=>{
+ const request=indexedDB.open('my-birding-life',1);let settled=false;
+ const fail=msg=>{if(settled)return;settled=true;clearTimeout(timer);reject(Error(msg));};
+ const timer=setTimeout(()=>fail('Lokale opslag reageert niet.'),8000);
+ request.onupgradeneeded=()=>{if(!request.result.objectStoreNames.contains('exports'))request.result.createObjectStore('exports');};
+ request.onsuccess=()=>{if(settled){request.result.close();return;}settled=true;clearTimeout(timer);resolve(request.result);};
+ request.onerror=()=>fail(request.error?.message||'Lokale opslag niet beschikbaar.');
+ request.onblocked=()=>fail('Lokale opslag is geblokkeerd.');
+ });}
+async function storage(method,value){
+ const d=await db();return new Promise((resolve,reject)=>{
+  try{
+   const tr=d.transaction('exports',method==='get'?'readonly':'readwrite'),s=tr.objectStore('exports');
+   const req=method==='get'?s.get('latest'):method==='put'?s.put(value,'latest'):s.delete('latest');
+   tr.oncomplete=()=>{d.close();resolve(req.result);};
+   tr.onerror=tr.onabort=()=>{d.close();reject(tr.error||Error('Lokale opslag mislukt.'));};
+  }catch(e){d.close();reject(e);}
+ });
+}
+async function saveExport(record){
+ await storage('put',record);
+ const verified=await storage('get');
+ if(!verified||verified.format!==2||verified.name!==record.name||!isBuffer(verified.bytes)||verified.bytes.byteLength!==record.bytes.byteLength||verified.savedAt!==record.savedAt)throw Error('Lokale opslag kon niet worden bevestigd.');
+}
+async function boot(){
+ if(loading)return;setBusy(true);
+ try{
+  const file=await storage('get');setBusy(false);
+  if(file){load(file,'stored');return;}
+  showNoExport('Geen lokaal opgeslagen export gevonden. Kies eenmalig je meest recente eBird-export.');
+ }catch(e){setBusy(false);showNoExport('Lokale opslag kon niet worden geopend. Kies je export opnieuw. Er wordt geen oud standaardbestand geladen.',true);}
+}
+$('upload').onchange=e=>{
+ const f=e.target.files[0];if(f){
+  // Best effort: browser may decline persistent storage (notably on iOS).
+  try{if(typeof navigator!=='undefined'&&navigator.storage?.persist)navigator.storage.persist().catch(()=>{});}catch(_){}
+  load(f);
+ }e.target.value='';
+};
+$('clearData').onclick=async()=>{if(loading)return;if(!confirm('De lokaal opgeslagen export wissen? Het actieve dashboard blijft zichtbaar totdat je de pagina herlaadt.'))return;setBusy(true);try{await storage('delete');if(info)$('saveState').textContent='Niet lokaal bewaard';status('Lokale reserve gewist. De actieve export blijft zichtbaar tot herladen. Kies bij een volgende start je export opnieuw.');}catch(e){status('Lokale reserve kon niet worden gewist.',true);}finally{setBusy(false);}};
 worker.onmessage=async({data:m})=>{
  if(m.type==='progress'){status(m.message);return;}
- if(m.type==='error'){if(m.operation==='load'){finishLoad();if(!info){$('fileState').textContent='Geen actief bestand';$('source').textContent='Kies je eBird ZIP- of CSV-export.';}status((info?'Nieuw bestand niet geladen; vorige export blijft actief. ':'')+m.message,!m.message.startsWith('Geen standaardexport'));}else status(m.message,true);return;}
- if(m.type==='ready'){resultId++;detailId++;info=m.info;const f=pendingFile,origin=loadOrigin,keep=rememberPending;
-  $('fileState').textContent=origin==='default'?'✓ Standaardbestand actief':'✓ Eigen eBird-export actief';
+ if(m.type==='error'){if(m.operation==='load'){finishLoad();if(!info){showNoExport('De export kon niet worden verwerkt. Kies je meest recente bestand. '+m.message,true);}else status('Nieuw bestand niet geladen; vorige export blijft actief. '+m.message,true);}else status(m.message,true);return;}
+ if(m.type==='ready'){resultId++;detailId++;info=m.info;const record=pendingFile,origin=loadOrigin;
+  $('fileState').textContent='✓ Eigen eBird-export actief';
   $('source').textContent=info.source;$('fileMeta').hidden=false;$('rawCount').textContent=nf(info.raw);$('latestDate').textContent=date(info.latest);
-  $('saveState').textContent=origin==='stored'?'Lokaal bewaard':origin==='default'?'Meegeleverd bestand':'Opslag controleren…';status('');initialize();
-  if(origin!=='stored'){try{if(f&&keep){await storage('put',f);$('saveState').textContent='Lokaal bewaard';}else{await storage('delete');$('saveState').textContent=f?'Alleen deze sessie':'Meegeleverd bestand';}}catch(e){$('saveState').textContent='Opslag niet bevestigd';status('Export geladen, maar lokale opslag kon niet worden bijgewerkt.',true);}}
+  $('saveState').textContent='Opslag controleren…';status('');initialize();
+  try{if(origin!=='stored'||needsMigration)await saveExport(record);$('saveState').textContent='Lokaal bewaard';if(origin==='stored')status('');}
+  catch(e){$('saveState').textContent='Opslag niet bevestigd';status('Export geladen, maar lokaal bewaren is niet bevestigd. Houd je originele bestand bij de hand; bij herstart kan opnieuw kiezen nodig zijn.',true);}
   finishLoad();return;}
  if(m.type==='selection'&&m.id===resultId){selection=m.result;renderSelection();}
  if(m.type==='detail'&&m.id===detailId){detailRows=m.rows;page=0;renderDetail();}
