@@ -7,3 +7,5 @@ Map shapes are indicative, not a legal statement of borders.
 
 v6.1 additions: world-detail.json (countries, topology-preserving simplification 0.025 degrees), regions-map.json (states_provinces, 0.045 degrees). Derived from the same QGIS GeoPackage. Natural Earth 1:10m cultural vectors v4.1.0, processed by QGIS: https://www.naturalearthdata.com/downloads/10m-cultural-vectors/
 Local geometry includes label anchors (point on surface of largest polygon) and main polygon bounding boxes. See Tests/mapgen.py for conversion.
+
+v6.5: the disconnected country polygons for BQ (Bonaire, Saba, Sint Eustatius), GF, GP, MQ, RE and YT have been reassigned to their individual ISO/eBird area codes, rather than NL or FR. These are the original QGIS polygon parts, checked against the states_provinces layer and simplified with a maximum tolerance of 0.002 degrees for the territories. They are not artificial circles or shapes derived from observation locations. The same split is present in both world map files.
